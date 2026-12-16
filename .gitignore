@@ -1,0 +1,15 @@
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+kaggle.json
+# Data, shards and checkpoints live on Kaggle, never in git.
+/data/
+/local/
+/runs/
+*.bin
+*.pt
+*.jsonl.gz
+wandb/
+# Private working notes
+CLAUDE.md

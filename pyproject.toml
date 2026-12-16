@@ -1,0 +1,13 @@
+[project]
+name = "trinity"
+version = "0.1.0"
+description = "A ~125M parameter Python code LLM, trained from scratch to learn how it is done."
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.14.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]   # src layout without needing to install the package
+addopts = "-q"
