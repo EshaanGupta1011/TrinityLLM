@@ -130,8 +130,10 @@ class TrainConfig:
 
 
 _MOE_S2 = ModelConfig(dim=384, n_layers=6, n_heads=6, mlp_hidden=512)
-_S3 = TrainConfig("S3", ModelConfig(), 2_500_000_000, micro_batch=8, grad_accum=8,
-                  code_eval_every=5000)  # fmt: skip
+# 8 sequences at once need more than the 14.56 GiB of a T4, so use 4 and add up twice as many.
+# eval_batches is doubled too, so validation still reads the same number of tokens.
+_S3 = TrainConfig("S3", ModelConfig(), 2_500_000_000, micro_batch=4, grad_accum=16,
+                  eval_batches=100, code_eval_every=5000)  # fmt: skip
 _S2 = TrainConfig("S2-moe", _MOE_S2, 300_000_000, micro_batch=16, grad_accum=4,
                   lr=1e-3, min_lr=1e-4, warmup_steps=200, eval_every=250)  # fmt: skip
 
