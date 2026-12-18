@@ -161,6 +161,6 @@ STAGES = {
     "S2-dense": replace(
         _S2, stage="S2-dense", model=replace(_MOE_S2, n_experts=1, mlp_hidden=1024)
     ),
-    "BENCH": replace(_S3, stage="BENCH", max_minutes=10, eval_every=10**9, save=False),
+    "BENCH": replace(_S3, stage="BENCH", max_minutes=20, eval_every=10**9, save=False),
     "S3": _S3,
 }

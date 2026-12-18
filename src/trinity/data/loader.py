@@ -14,6 +14,20 @@ import numpy as np
 import torch
 
 
+def read_once(path: str | Path, chunk: int = 64 * 2**20) -> None:
+    """Read the whole file once, from start to end, and throw the bytes away.
+
+    The operating system keeps what was read in spare RAM (its "page cache"). Training then
+    reads random windows from RAM instead of from disk. On Kaggle each random read of a
+    file that is not cached yet is slow: S2-dense started at 11,000 tokens/sec and only
+    reached 140,000 once most of the file had been touched. Reading in order is quick.
+    """
+    buffer = bytearray(chunk)
+    with open(path, "rb", buffering=0) as f:
+        while f.readinto(buffer):
+            pass
+
+
 class TokenLoader:
     def __init__(
         self,

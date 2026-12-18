@@ -64,14 +64,22 @@ def test_pass_at_1_counts_correct_answers(monkeypatch):
         {"prompt": "def f():\n", "test": "assert f() == 1"},
         {"prompt": "def g():\n", "test": "assert g() == 1"},
     ]
-    monkeypatch.setattr(evaluate, "complete", lambda *a: ["    return 1\n", "    return 2\n"])
+    monkeypatch.setattr(evaluate, "complete", lambda *a: ["\n    return 1", "\n    return 2"])
     assert evaluate.pass_at_1(None, None, tasks) == 0.5
 
 
 def test_complete_cuts_at_the_end_of_the_function(monkeypatch, tok):
-    text = "    return 1\n\ndef other():\n    pass"
+    text = "\n    return 1\n\ndef other():\n    pass"
     monkeypatch.setattr(evaluate, "generate", lambda *a: [tok.encode(text).ids])
-    assert evaluate.complete(None, tok, ["def f():\n"]) == ["    return 1\n"]
+    assert evaluate.complete(None, tok, ["def f():\n"]) == ["\n    return 1\n"]
+
+
+def test_prompts_lose_their_last_new_line(monkeypatch, tok):
+    # A prompt ending in a lone "\n" piece looks like the end of the function to the model.
+    seen = []
+    monkeypatch.setattr(evaluate, "generate", lambda m, ids, *a: seen.extend(ids) or [[]])
+    evaluate.complete(None, tok, ['def f():\n    """Doc."""\n'])
+    assert tok.decode(seen[0]) == 'def f():\n    """Doc."""'
 
 
 def test_ngram_baseline_on_a_predictable_sequence():

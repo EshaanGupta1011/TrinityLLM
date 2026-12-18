@@ -77,7 +77,15 @@ def ngram_baseline(train: np.ndarray, val: np.ndarray, vocab_size: int) -> dict[
 
 
 def complete(model, tok, prompts: list[str], max_new: int = 256) -> list[str]:
-    """Continue each prompt until the function ends."""
+    """Continue each prompt until the function ends. Returns what follows prompt.rstrip().
+
+    Spaces and new lines at the end of a prompt are dropped first. The tokenizer joins a new
+    line with the indent after it ("\\n    " is one piece), so in training a lone "\\n" piece
+    is only ever followed by a line at the left edge. A prompt that ends in "\\n" would tell
+    the model that the function is already over. Without it, the model writes the new line
+    and the indent itself.
+    """
+    prompts = [p.rstrip() for p in prompts]
     ids = [e.ids for e in tok.encode_batch(prompts, add_special_tokens=False)]
     texts = [tok.decode(o) for o in generate(model, ids, max_new, tok.token_to_id(END))]
     return [t[: min([i for s in _STOPS if (i := t.find(s)) >= 0], default=len(t))] for t in texts]
@@ -86,7 +94,7 @@ def complete(model, tok, prompts: list[str], max_new: int = 256) -> list[str]:
 def write_samples(model, tok, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     outputs = complete(model, tok, PROMPTS, max_new=128)
-    text = "\n\n".join(f"{'=' * 60}\n{p}{o}" for p, o in zip(PROMPTS, outputs))
+    text = "\n\n".join(f"{'=' * 60}\n{p.rstrip()}{o}" for p, o in zip(PROMPTS, outputs))
     path.write_text(text, encoding="utf-8")
 
 
@@ -126,7 +134,7 @@ def passes(program: str, timeout: float = 5.0) -> bool:
 
 def pass_at_1(model, tok, tasks: list[dict]) -> float:
     answers = complete(model, tok, [t["prompt"] for t in tasks])
-    programs = [f"{t['prompt']}{a}\n\n{t['test']}" for t, a in zip(tasks, answers)]
+    programs = [f"{t['prompt'].rstrip()}{a}\n\n{t['test']}" for t, a in zip(tasks, answers)]
     with ThreadPoolExecutor(4) as pool:
         return sum(pool.map(passes, programs)) / len(tasks)
 

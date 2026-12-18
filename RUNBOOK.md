@@ -30,7 +30,7 @@ output with **Add Input > Your Work > Notebooks**. Set the stage, and run the st
 |---|---|---|---|
 | `S0` | odd/even smoke test | minutes | `odd_even_accuracy` is 1 |
 | `S1` | the real model on 1% of the data | 10-20 min | the first `train_loss` is near 10.4 and falls steadily |
-| `BENCH` | 10-minute speed test | 10 min | the printed hours for 2.5B tokens are acceptable |
+| `BENCH` | 20-minute speed test | 20 min | the printed hours for 2.5B tokens are acceptable |
 | `S2-moe` | 30M model, 300M tokens | 20-45 min | `val_loss` is well below `bigram_loss` |
 | `S2-dense` | the same size without experts | 20-45 min | you have compared it with `S2-moe` |
 | `S3` | the real model, 2.5B tokens | 16-31 h | |

@@ -24,7 +24,7 @@ from torch.nn.parallel import DistributedDataParallel
 from trinity import evaluate, runs
 from trinity.config import STAGES, TrainConfig
 from trinity.data import odd_even
-from trinity.data.loader import TokenLoader
+from trinity.data.loader import TokenLoader, read_once
 from trinity.env import find_input, find_inputs
 from trinity.model import Transformer
 from trinity.tracking import T4_FP16_FLOPS, Tracker, flops_per_token
@@ -51,6 +51,25 @@ def make_optimizer(model: torch.nn.Module, cfg: TrainConfig) -> torch.optim.Adam
     ]
     on_gpu = params[0].device.type == "cuda"
     return torch.optim.AdamW(groups, lr=cfg.lr, betas=(0.9, 0.95), fused=on_gpu)
+
+
+def compile_model(model: Transformer, backend: str = "inductor") -> torch.nn.Module:
+    """Make the GPU code faster by fusing many small steps into a few big ones.
+
+    A plain model is compiled whole. With experts, the number of tokens each expert gets
+    changes every step, which a whole-model compile handles badly. So only the parts are
+    compiled: attention and the norms always see the same shapes, and each expert is
+    compiled once for any number of tokens. Compiling in place keeps the weights' names,
+    so checkpoints are the same either way.
+    """
+    if model.cfg.n_experts == 1:
+        return torch.compile(model, backend=backend)
+    for block in model.blocks:
+        for part in (block.attn_norm, block.attn, block.mlp_norm):
+            part.compile(backend=backend)
+        for expert in block.mlp.experts:
+            expert.compile(backend=backend, dynamic=True)
+    return model
 
 
 def train_step(
@@ -123,6 +142,14 @@ def train(cfg: TrainConfig) -> dict:
         folder / "train.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, rank, world
     )
     val_data = TokenLoader(folder / "val.bin", cfg.seq_len, cfg.micro_batch, cfg.seed)
+    if not cfg.odd_even:
+        if is_main:  # the page cache is shared, so one reader is enough
+            began = time.time()
+            read_once(folder / "train.bin")
+            size = (folder / "train.bin").stat().st_size
+            print(f"Read train.bin ({size / 1e9:.1f} GB) in {time.time() - began:.0f}s", flush=True)
+        if world > 1:
+            dist.barrier()
     tokens_per_step = cfg.seq_len * cfg.micro_batch * cfg.grad_accum * world
     total_steps = cfg.total_tokens // tokens_per_step
 
@@ -144,10 +171,7 @@ def train(cfg: TrainConfig) -> dict:
             scaler.load_state_dict(state["scaler"])
             step, best_val, run_id = state["step"], state["best_val"], state["run_id"]
         del state
-    model = raw_model
-    # Expert routing has shapes that change every step, which torch.compile handles badly.
-    if on_gpu and cfg.model.n_experts == 1:
-        model = torch.compile(model)
+    model = compile_model(raw_model) if on_gpu else raw_model
     if world > 1:
         model = DistributedDataParallel(model, device_ids=[rank] if on_gpu else None)
 

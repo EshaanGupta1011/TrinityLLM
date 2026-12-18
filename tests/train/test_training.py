@@ -82,3 +82,23 @@ def test_stages_do_not_pick_up_each_others_checkpoints(tmp_path, monkeypatch):
         runs.save_checkpoint(folder, {"step": 7})
     assert runs.latest_checkpoint("S2-dense").parent.name.startswith("S2-dense-")
     assert runs.latest_checkpoint("S2") is None
+
+
+def test_compiled_parts_give_the_same_results():
+    # "aot_eager" runs the same capture as on the GPU, without needing a C compiler.
+    from copy import deepcopy
+
+    from trinity.train import compile_model
+
+    plain = Transformer(S0.model)
+    compiled = deepcopy(plain)
+    compile_model(compiled, backend="aot_eager")
+    assert list(compiled.state_dict()) == list(plain.state_dict())  # checkpoints still fit
+    for shape in ((2, 16), (3, 9)):
+        tokens = torch.randint(0, S0.model.vocab_size, shape)
+        for model in (plain, compiled):
+            model.zero_grad()
+            _, loss, balance = model(tokens, tokens)
+            (loss + balance).backward()
+        for a, b in zip(plain.parameters(), compiled.parameters()):
+            torch.testing.assert_close(a.grad, b.grad)

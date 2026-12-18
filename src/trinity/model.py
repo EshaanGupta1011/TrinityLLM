@@ -122,11 +122,18 @@ class MoE(nn.Module):
         weights, chosen = probs.topk(self.k, dim=-1)  # both (B*T, k)
         weights = weights/ weights.sum(dim = -1, keepdim=True)
 
-        out = torch.zeros_like(flat)
-        for i, expert in enumerate(self.experts):
-            token, slot = torch.where(chosen == i)  # the tokens that picked expert i
-            y = expert(flat[token]) * weights[token, slot, None]
-            out = out.index_add(0, token, y.type_as(out))
+        # Sort the (token, expert) pairs by expert, so each expert gets one block of rows.
+        # Example with k=2: chosen [[2, 0], [0, 1]] gives order [1, 2, 3, 0], so the rows
+        # come from tokens [0, 1, 1, 0] and go to experts [0, 0, 1, 2]: counts [2, 1, 1, 0].
+        # Every expert runs, even with 0 rows, so that each one gets a gradient (DDP needs it).
+        order = chosen.flatten().argsort(stable=True)
+        token = order // self.k
+        # The only point where the CPU waits for the GPU: it needs the counts to cut the rows.
+        counts = torch.bincount(chosen.flatten(), minlength=self.n_experts).tolist()
+        rows = flat[token].split(counts)
+        y = torch.cat([expert(r) for expert, r in zip(self.experts, rows)])
+        y = y * weights.flatten()[order, None]
+        out = torch.zeros_like(flat).index_add_(0, token, y.type_as(flat))
 
         return out.view(B, T, C), self.balance_loss(probs, chosen)
 
