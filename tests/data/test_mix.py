@@ -35,6 +35,7 @@ CFG = MixConfig(
     min_chars=300,
     vocab_size=700,
     tokenizer_bytes=300_000,
+    chunk_tokens=5_000,  # 5 turns of English then Python
 )
 
 
@@ -47,9 +48,7 @@ def write_jsonl(path, rows) -> None:
     path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
 
-@pytest.fixture(scope="module")
-def result(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("mix")
+def make_and_run(folder, cfg):
     rng = random.Random(0)
     files = []
     for f in range(3):
@@ -72,9 +71,14 @@ def result(tmp_path_factory):
         patch.setattr(mix, "english_pages", pages)  # parquet in real use
         patch.setattr(mix, "GROUP", 10)  # small bites, so the files are read one after another
         manifest = mix.run(
-            iter(files), folder / "train.jsonl.gz", folder / "val.jsonl.gz", TASKS, folder / "tokens2", CFG
+            iter(files), folder / "train.jsonl.gz", folder / "val.jsonl.gz", TASKS, folder / "tokens2", cfg
         )
     return folder, files, manifest
+
+
+@pytest.fixture(scope="module")
+def result(tmp_path_factory):
+    return make_and_run(tmp_path_factory.mktemp("mix"), CFG)
 
 
 def documents(folder, name):
@@ -161,3 +165,24 @@ def test_a_tiny_v2_run_tracks_english_and_python(result, tmp_path, monkeypatch):
 
     exported = next((tmp_path / "local" / "export").glob("V2-PRE-*"))
     assert (exported / "tokenizer.json").read_bytes() == (result[0] / "tokens2" / "tokenizer.json").read_bytes()
+
+
+def test_english_and_python_take_turns(result):
+    docs = documents(result[0], "train.bin")
+    kinds = "".join("e" if d[:1].isupper() else "p" for d in docs)
+    assert kinds.count("ep") == 5  # five turns, each English first, then Python
+
+
+def test_a_run_stopped_early_keeps_the_mix(tmp_path):
+    manifest = make_and_run(tmp_path, replace(CFG, max_hours=0))[2]  # out of time at once
+    assert "time limit" in manifest["stopped_early"]
+    assert manifest["tokens"]["train"] < 6_000  # only the first of the five turns
+    assert 0.6 < manifest["english_share"] < 0.8
+
+
+def test_unused_documents_are_kept_for_the_next_call(result):
+    tok = Tokenizer.from_file(str(result[0] / "tokens2" / "tokenizer.json"))
+    stream = mix.Stream(["one two", "three", "four five six", "seven"])
+    with open(result[0] / "scratch.bin", "wb") as f:
+        assert mix.write_documents(tok, stream, f, limit=1)[1] == 1  # one document is enough
+    assert list(stream) == ["three", "four five six", "seven"]

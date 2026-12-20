@@ -3,21 +3,21 @@
 A small language model trained from scratch on free Kaggle GPUs (T4 x2), to learn how real LLMs are trained.
 
 - **Version 1** (done): Python only, 2.5B tokens. HumanEval 12.8% after instruction tuning.
-- **Version 2** (in progress): English and Python, 70 to 30, 5B tokens, then a chat stage. A model of this
+- **Version 2** (in progress): English and Python, 70 to 30, 6B tokens, 8 experts, then a chat stage. A model of this
   size reaches roughly GPT-2-small level: fluent-looking English and simple code, with facts often wrong.
 
 Repository: https://github.com/EshaanGupta1011/TrinityLLM
 
 ## The model
 
-A Llama-style decoder (RoPE, RMSNorm, SwiGLU) in which each MLP is a **mixture of experts**: four experts, of
-which a router picks two for every token.
+A Llama-style decoder (RoPE, RMSNorm, SwiGLU) in which each MLP is a **mixture of experts**: four experts (eight in
+version 2), of which a router picks two for every token.
 
 | | Parameters stored | Used per token | Training tokens |
 |---|---|---|---|
 | S2, trial size | 30M | 23M | 300M |
 | S3, the real model | 190M | 124M | 2.5B |
-| V2-PRE, English + Python | 190M | 124M | 5B |
+| V2-PRE, English + Python | 365M | 139M | 6B |
 
 ## Start here
 

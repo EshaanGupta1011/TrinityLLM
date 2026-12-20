@@ -10,8 +10,8 @@ already filtered, deduplicated and kept apart from HumanEval and MBPP.
 
 Out, in OUTPUT/tokens2:
     tokenizer.json         one tokenizer for English, Python and the chat markers
-    train.bin              English tokens, then Python tokens. Training reads windows in a
-                           random order, so it sees the 70/30 mix in every batch anyway.
+    train.bin              English and Python in turns of 70 and 30 million tokens. Training
+                           reads windows in a random order, so every batch is mixed anyway.
     val.bin                held-out English and Python, mixed like the training data
     val_en.bin, val_py.bin the same two parts apart, to watch each skill on its own
     manifest.json          counts and settings
@@ -24,6 +24,7 @@ turns everything into tokens. Each 2 GB English file is deleted as soon as it is
 import hashlib
 import itertools
 import json
+import math
 import os
 import random
 import shutil
@@ -82,6 +83,22 @@ class EnglishFilter:
         return True
 
 
+class Stream:
+    """An iterator that takes back items it handed out, to hand them out again first."""
+
+    def __init__(self, items: Iterable[str]):
+        self.items, self.returned = iter(items), []
+
+    def __iter__(self) -> "Stream":
+        return self
+
+    def __next__(self) -> str:
+        return self.returned.pop() if self.returned else next(self.items)
+
+    def put_back(self, items: list[str]) -> None:
+        self.returned.extend(reversed(items))
+
+
 def write_documents(
     tok,
     texts: Iterable[str],
@@ -89,19 +106,18 @@ def write_documents(
     limit: int,
     fim_fraction: float = 0.0,
     rng: random.Random | None = None,
-    name: str = "",
 ) -> tuple[int, int]:
     """Append documents to f, each ending in <|endoftext|>, until `limit` tokens are written.
 
     A share of them (fim_fraction) is written in fill-in-the-middle order, as in version 1.
-    With a name, progress is printed every 100 million tokens.
+    Documents are read GROUP at a time. Those not needed once the limit is reached go back
+    into `texts` if it is a Stream, so the next call starts with them.
     Returns (tokens written, documents written).
     """
     rng = rng or random.Random(0)
     ids = {special: tok.token_to_id(special) for special in SPECIAL_TOKENS}
     total = documents = 0
     texts = iter(texts)
-    started, next_report = time.time(), 100_000_000
     while total < limit and (batch := list(itertools.islice(texts, GROUP))):
         parts, is_fim = [], []
         for text in batch:
@@ -109,7 +125,7 @@ def write_documents(
             parts.extend(split_middle(text, rng) if is_fim[-1] else [text])
         encoded = iter(tok.encode_batch(parts, add_special_tokens=False))
         rows = []
-        for fim in is_fim:
+        for i, fim in enumerate(is_fim):
             if fim:
                 before, middle, after = (next(encoded).ids for _ in range(3))
                 row = [ids[PREFIX], *before, ids[SUFFIX], *after, ids[MIDDLE], *middle]
@@ -119,13 +135,10 @@ def write_documents(
             total += len(rows[-1])
             documents += 1
             if total >= limit:
+                if isinstance(texts, Stream):
+                    texts.put_back(batch[i + 1 :])
                 break
         np.fromiter(itertools.chain.from_iterable(rows), dtype=np.uint16).tofile(f)
-        if name and total >= next_report:
-            speed = total / (time.time() - started)
-            hours = (limit - total) / speed / 3600
-            print(f"{name}: {total / 1e6:,.0f}M tokens, {speed:,.0f}/sec, {hours:.1f} h left", flush=True)
-            next_report += 100_000_000
     return total, documents
 
 
@@ -167,9 +180,9 @@ def run(
     keep = EnglishFilter(benchmarks.benchmark_ngrams(tasks, PrepareConfig().ngram_words), cfg, counts)
     files = iter(english_files)
     first = next(files)
+    run_started = started = time.time()
 
     # ---------------------------------------------------------------- 1. the tokenizer
-    started = time.time()
     sample = tokenizer_sample(
         (t for _, t in english_pages(first) if len(t) >= cfg.min_chars), read_texts(python_train), cfg
     )
@@ -205,16 +218,35 @@ def run(
             path.unlink(missing_ok=True)
 
     # ---------------------------------------------------------------- 3. training tokens
+    # English and Python take turns: 70 million English tokens, then 30 million Python, and
+    # so on. If time runs short, the file ends after a whole turn and still has the 70/30 mix.
     started = time.time()
     rng = random.Random(cfg.seed)
+    english, python = Stream(english_train()), Stream(read_texts(python_train))
+    en_tokens = py_tokens = en_docs = py_docs = 0
+    turns = max(1, math.ceil((cfg.english_tokens + cfg.python_tokens) / cfg.chunk_tokens))
+    stopped = ""
     with open(out / "train.bin", "wb") as f:
-        en_tokens, en_docs = write_documents(tok, english_train(), f, cfg.english_tokens, name="English")
-        print(f"English: {en_tokens:,} tokens in {(time.time() - started) / 60:.0f} min", flush=True)
-        if en_tokens < cfg.english_tokens:
-            print(f"WARNING: the English files ran out, {cfg.english_tokens:,} tokens were wanted")
-        py_tokens, py_docs = write_documents(
-            tok, read_texts(python_train), f, cfg.python_tokens, cfg.fim_fraction, rng, "Python"
-        )
+        for turn in range(1, turns + 1):
+            n, d = write_documents(tok, english, f, cfg.english_tokens * turn // turns - en_tokens)
+            en_tokens, en_docs = en_tokens + n, en_docs + d
+            n, d = write_documents(
+                tok, python, f, cfg.python_tokens * turn // turns - py_tokens, cfg.fim_fraction, rng
+            )
+            py_tokens, py_docs = py_tokens + n, py_docs + d
+            hours = (time.time() - run_started) / 3600
+            per_turn = (time.time() - started) / 3600 / turn
+            print(f"{turn}/{turns}: {en_tokens / 1e9:.2f}B English, {py_tokens / 1e9:.2f}B Python, "
+                  f"{hours:.1f} h, about {per_turn * (turns - turn):.1f} h left", flush=True)  # fmt: skip
+            if en_tokens < cfg.english_tokens * turn // turns:
+                stopped = "the English files ran out"
+            elif py_tokens < cfg.python_tokens * turn // turns:
+                stopped = "the Python files ran out"
+            elif turn < turns and hours + per_turn > cfg.max_hours:
+                stopped = f"stopping before Kaggle's time limit ({cfg.max_hours} h)"
+            if stopped:
+                print(f"WARNING: {stopped}. Keeping {en_tokens + py_tokens:,} tokens.", flush=True)
+                break
 
     with open(out / "val_en.bin", "wb") as f:
         en_val = write_documents(tok, en_val_texts, f, en_val_budget)[0]
@@ -245,7 +277,8 @@ def run(
         "english_share": round(en_tokens / max(1, en_tokens + py_tokens), 3),
         "chars_per_token": chars,
         "counts": dict(counts),
-        "minutes": round((time.time() - started) / 60, 1),
+        "stopped_early": stopped,
+        "hours": round((time.time() - run_started) / 3600, 2),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest

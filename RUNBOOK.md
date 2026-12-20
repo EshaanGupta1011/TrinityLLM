@@ -60,20 +60,26 @@ Attach only the most recent version each time. The GPU count, batch size and mod
 
 ## Version 2: English + Python
 
-**Data (CPU).** Open `kaggle/3_data_v2.ipynb` with **Accelerator: None** and **Internet: On**. Attach the output of
-the version 1 data notebook. Run it with `TRIAL = True` first: it prints the tokenizing speed and some decoded
-English and Python. Then set `TRIAL = False` and **Save & Run All**. The output is `tokens2/` (about 10 GB) and
-`benchmarks.json`.
+**Data (CPU, uses no GPU quota).** Open `kaggle/3_data_v2.ipynb` with **Accelerator: None** and **Internet: On**.
+Attach the output of the version 1 data notebook, then **Save Version > Save & Run All**. It prints its progress
+and stops in time if it gets close to 12 hours. The output is `tokens2/` (about 12 GB) and `benchmarks.json`.
 
-**Training (GPU).** In `kaggle/2_train.ipynb`, attach the output of notebook 3 and run, in order:
+**Training (GPU).** In `kaggle/2_train.ipynb` the stage is already `V2-PRE`. Attach the output of notebook 3 and
+**Save & Run All**. Then resume it like `S3` (section 3), attaching the previous version's output each time, until it
+prints `Finished`.
 
-| Stage | What it is | GPU time (estimate) | Go on only if |
-|---|---|---|---|
-| `V2-S1` | 25M tokens, nothing saved | 20-30 min | the first `train_loss` is near 10.4 and falls; `val_loss_en` and `val_loss_py` both fall |
-| `V2-PRE` | 5B tokens, about six sessions | about 57 h | |
+| | Version 1 (S3) | Version 2 (V2-PRE) |
+|---|---|---|
+| Data | Python | 70% English, 30% Python |
+| Layers | 14 | 16 |
+| Experts (used per token) | 4 (2) | 8 (2) |
+| Parameters (used per token) | 190M (124M) | 365M (139M) |
+| Tokens | 2.5B | 6B |
+| GPU time | 28 h | about 80-90 h, 8 sessions |
 
-`V2-PRE` resumes exactly like `S3` (section 3). Every evaluation logs `val_loss_en` and `val_loss_py` next to
-`val_loss`, and the samples start with ten English prompts.
+In the first minutes of the first session, check `gpu_gb` (should be about 10, of 14.5) and `tokens_per_sec`.
+Every evaluation logs `val_loss_en` and `val_loss_py` next to `val_loss`, and the samples start with ten English
+prompts.
 
 ## 5. Get the model
 

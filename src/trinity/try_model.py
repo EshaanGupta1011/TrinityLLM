@@ -1,6 +1,6 @@
 """Try the trained model on your own code. Runs on the CPU, a few tokens per second.
 
-    $env:PYTHONPATH = "src"; python -m trinity.try_model                 newest model in results/export
+    $env:PYTHONPATH = "src"; python -m trinity.try_model                 newest model in results*/export
     $env:PYTHONPATH = "src"; python -m trinity.try_model path/to/folder  a folder with best.pt and tokenizer.json
 
 Type or paste some code, then a line holding only ---. The model continues the code until
@@ -28,7 +28,7 @@ from trinity.model import Transformer
 HOLE = "<FILL>"
 DONE = "---"
 GREEN, PLAIN = "\033[32m", "\033[0m"
-RESULTS = Path(__file__).parents[2] / "results" / "export"
+ROOT = Path(__file__).parents[2]  # models are looked for in results*/export/<run id>/
 
 
 def load(folder: Path) -> tuple[Transformer, Tokenizer]:
@@ -72,7 +72,7 @@ def read_prompt() -> str | None:
 
 def main() -> None:
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else max(
-        (p.parent for p in RESULTS.glob("*/best.pt")), key=lambda p: p.stat().st_mtime
+        (p.parent for p in ROOT.glob("results*/export/*/best.pt")), key=lambda p: p.stat().st_mtime
     )
     model, tok = load(folder)
     asks = folder.name.startswith("S4")

@@ -108,13 +108,17 @@ class MixConfig:
     """Version 2 data: English and Python, 70 to 30. See data/mix.py.
 
     FineWeb-Edu sample-10BT has 14 files of about 2 GB, each roughly 700 million tokens.
-    3.5 billion English tokens need about 5 of them; the rest are never downloaded.
+    4.2 billion English tokens need about 6 of them; the rest are never downloaded.
     """
 
     english_repo: str = "HuggingFaceFW/fineweb-edu"
     english_files: tuple[str, ...] = tuple(f"sample/10BT/{i:03d}_00000.parquet" for i in range(14))
-    english_tokens: int = 3_500_000_000
-    python_tokens: int = 1_500_000_000
+    english_tokens: int = 4_200_000_000
+    python_tokens: int = 1_800_000_000
+    # English and Python are written in turns, this many tokens per turn, so a run that has
+    # to stop early still holds the right mix.
+    chunk_tokens: int = 100_000_000
+    max_hours: float = 10.5  # Kaggle stops a session at 12 hours; stop writing well before that
     val_tokens: int = 10_000_000  # 7 million English, 3 million Python
     val_per_thousand: int = 5  # English pages set aside for validation, out of every 1000
     min_chars: int = 500  # shorter English pages are mostly menus and fragments
@@ -159,6 +163,12 @@ class TrainConfig:
 
 
 _MOE_S2 = ModelConfig(dim=384, n_layers=6, n_heads=6, mlp_hidden=512)
+# Version 2: 8 experts instead of 4 and 16 layers instead of 14. Still 2 experts per token, so
+# each token costs only about 14% more work (the 2 extra layers), while the model can store
+# twice as much in its experts: 365M parameters in all, about 139M used for each token.
+# Memory on a 16 GB T4: the weights, their gradients and AdamW's two averages take 16 bytes
+# per parameter, 5.8 GB. So each GPU takes 2 sequences at a time (not 4) and adds up 32.
+V2_MODEL = ModelConfig(n_layers=16, n_experts=8)
 # 8 sequences at once need more than the 14.56 GiB of a T4, so use 4 and add up twice as many.
 # eval_batches is doubled too, so validation still reads the same number of tokens.
 _S3 = TrainConfig("S3", ModelConfig(), 2_500_000_000, micro_batch=4, grad_accum=16,
@@ -197,10 +207,11 @@ STAGES = {
                       init_from="S3", lr=1e-4, min_lr=1e-5, warmup_steps=30, eval_every=100,
                       checkpoint_every=200),  # fmt: skip
     # ---------------------------------------------------------- version 2: English + Python
-    # V2-S1: 25 million tokens, nothing saved. The loss must fall fast and smoothly.
-    "V2-S1": replace(_S3, stage="V2-S1", data="tokens2", total_tokens=25_000_000, warmup_steps=50,
-                     eval_every=50, code_eval_every=0, save=False),  # fmt: skip
-    # V2-PRE: 5 billion tokens, about 57 hours, so six Kaggle sessions that each resume.
-    "V2-PRE": replace(_S3, stage="V2-PRE", data="tokens2", total_tokens=5_000_000_000,
-                      warmup_steps=1000),  # fmt: skip
+    # V2-PRE: the version 2 model on 6 billion tokens, about 8 Kaggle sessions that each resume.
+    "V2-PRE": TrainConfig("V2-PRE", V2_MODEL, 6_000_000_000, micro_batch=2, grad_accum=32,
+                          data="tokens2", warmup_steps=1000, eval_every=1000, eval_batches=100,
+                          code_eval_every=5000),  # fmt: skip
+    # V2-S1: the same on 25 million tokens, nothing saved. Optional quick look.
+    "V2-S1": TrainConfig("V2-S1", V2_MODEL, 25_000_000, micro_batch=2, grad_accum=32,
+                         data="tokens2", warmup_steps=50, eval_every=50, save=False),  # fmt: skip
 }
