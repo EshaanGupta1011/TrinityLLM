@@ -102,12 +102,13 @@ def latest_checkpoint(stage: str) -> Path | None:
     return max(found, key=_step_of, default=None)
 
 
-def export_best(run_folder: Path) -> Path:
+def export_best(run_folder: Path, tokenizer: Path | None = None) -> Path:
     """Copy the files needed to use the model into one small folder, ready to download."""
     out = OUTPUT / "export" / run_folder.name
     out.mkdir(parents=True, exist_ok=True)
     files = [run_folder / "best.pt", run_folder / "metrics.jsonl", *run_folder.glob("run_*.json")]
-    for path in [*files, *find_inputs("tokens/tokenizer.json")[:1]]:
+    tokenizers = [tokenizer] if tokenizer else find_inputs("tokens/tokenizer.json")[:1]
+    for path in [*files, *tokenizers]:
         if path.exists():
             shutil.copy2(path, out / path.name)
     return out

@@ -37,6 +37,19 @@ PROMPTS = [
     'def fibonacci(n: int) -> list[int]:\n    """Return the first n Fibonacci numbers."""\n',
     'class Stack:\n    """A simple last-in, first-out stack."""\n\n    def __init__(self):\n',
 ]
+# Version 2 also learns English. The model continues each of these, up to the paragraph's end.
+ENGLISH_PROMPTS = [
+    "The water cycle is the way water moves around the Earth. First,",
+    "Photosynthesis is the process by which plants",
+    "The French Revolution began in 1789 because",
+    "To make a good cup of tea, you should",
+    "A list in Python is",
+    "The main difference between a list and a tuple in Python is that",
+    "Exercise is good for your health because",
+    "In mathematics, a prime number is",
+    "The first step in solving any problem is to",
+    "Once upon a time, in a small village by the sea,",
+]
 # A function ends at the next line that starts at the left edge.
 _STOPS = ["\ndef ", "\nclass ", "\nif ", "\nprint", "\n#", "\n@", "\nassert", "\nimport", "\nfrom"]
 
@@ -91,11 +104,21 @@ def complete(model, tok, prompts: list[str], max_new: int = 256) -> list[str]:
     return [t[: min([i for s in _STOPS if (i := t.find(s)) >= 0], default=len(t))] for t in texts]
 
 
-def write_samples(model, tok, path: Path) -> None:
+def continue_text(model, tok, prompts: list[str], max_new: int = 96) -> list[str]:
+    """Continue English text up to the end of the paragraph (a blank line) or max_new tokens."""
+    ids = [e.ids for e in tok.encode_batch(prompts, add_special_tokens=False)]
+    texts = [tok.decode(o) for o in generate(model, ids, max_new, tok.token_to_id(END))]
+    return [t.split("\n\n", 1)[0] for t in texts]
+
+
+def write_samples(model, tok, path: Path, english: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     outputs = complete(model, tok, PROMPTS, max_new=128)
-    text = "\n\n".join(f"{'=' * 60}\n{p.rstrip()}{o}" for p, o in zip(PROMPTS, outputs))
-    path.write_text(text, encoding="utf-8")
+    pieces = [f"{'=' * 60}\n{p.rstrip()}{o}" for p, o in zip(PROMPTS, outputs)]
+    if english:
+        outputs = continue_text(model, tok, ENGLISH_PROMPTS)
+        pieces = [f"{'=' * 60}\n{p}{o}" for p, o in zip(ENGLISH_PROMPTS, outputs)] + pieces
+    path.write_text("\n\n".join(pieces), encoding="utf-8")
 
 
 def _limit_resources() -> None:

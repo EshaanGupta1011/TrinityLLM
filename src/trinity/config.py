@@ -103,6 +103,31 @@ class TokenizerConfig:
     fim_fraction: float = 0.5
 
 
+@dataclass(frozen=True)
+class MixConfig:
+    """Version 2 data: English and Python, 70 to 30. See data/mix.py.
+
+    FineWeb-Edu sample-10BT has 14 files of about 2 GB, each roughly 700 million tokens.
+    3.5 billion English tokens need about 5 of them; the rest are never downloaded.
+    """
+
+    english_repo: str = "HuggingFaceFW/fineweb-edu"
+    english_files: tuple[str, ...] = tuple(f"sample/10BT/{i:03d}_00000.parquet" for i in range(14))
+    english_tokens: int = 3_500_000_000
+    python_tokens: int = 1_500_000_000
+    val_tokens: int = 10_000_000  # 7 million English, 3 million Python
+    val_per_thousand: int = 5  # English pages set aside for validation, out of every 1000
+    min_chars: int = 500  # shorter English pages are mostly menus and fragments
+    fim_fraction: float = 0.5  # of the Python files, as in version 1
+    vocab_size: int = 32_768
+    tokenizer_bytes: int = 600_000_000  # text the tokenizer learns from, mixed 70 to 30
+    seed: int = 1337
+
+    @property
+    def english_share(self) -> float:
+        return self.english_tokens / (self.english_tokens + self.python_tokens)
+
+
 # ------------------------------------------------------------------ training
 @dataclass(frozen=True)
 class TrainConfig:
@@ -124,6 +149,7 @@ class TrainConfig:
     code_eval_every: int = 0  # HumanEval, MBPP and fill-in-the-middle. 0 = only at the end
     checkpoint_every: int = 500
     max_minutes: float = 660  # stop and save cleanly before Kaggle's 12 hour limit
+    data: str = "tokens"  # folder of train.bin: "tokens" is version 1 (Python), "tokens2" v2
     odd_even: bool = False  # S0 uses its own small data
     sft: bool = False  # S4: packed request/answer pairs from data/sft.py
     epochs: float = 0  # with total_tokens=0: passes over the data instead of a token count
@@ -170,4 +196,11 @@ STAGES = {
     "S4": TrainConfig("S4", ModelConfig(), 0, micro_batch=4, grad_accum=4, sft=True, epochs=2,
                       init_from="S3", lr=1e-4, min_lr=1e-5, warmup_steps=30, eval_every=100,
                       checkpoint_every=200),  # fmt: skip
+    # ---------------------------------------------------------- version 2: English + Python
+    # V2-S1: 25 million tokens, nothing saved. The loss must fall fast and smoothly.
+    "V2-S1": replace(_S3, stage="V2-S1", data="tokens2", total_tokens=25_000_000, warmup_steps=50,
+                     eval_every=50, code_eval_every=0, save=False),  # fmt: skip
+    # V2-PRE: 5 billion tokens, about 57 hours, so six Kaggle sessions that each resume.
+    "V2-PRE": replace(_S3, stage="V2-PRE", data="tokens2", total_tokens=5_000_000_000,
+                      warmup_steps=1000),  # fmt: skip
 }

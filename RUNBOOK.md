@@ -58,6 +58,23 @@ Attach only the most recent version each time. The GPU count, batch size and mod
 3. The log should show `Starting from .../best.pt (step 19073, ...)`. If it says `No best.pt of S3 found`, the S3
    output is not attached.
 
+## Version 2: English + Python
+
+**Data (CPU).** Open `kaggle/3_data_v2.ipynb` with **Accelerator: None** and **Internet: On**. Attach the output of
+the version 1 data notebook. Run it with `TRIAL = True` first: it prints the tokenizing speed and some decoded
+English and Python. Then set `TRIAL = False` and **Save & Run All**. The output is `tokens2/` (about 10 GB) and
+`benchmarks.json`.
+
+**Training (GPU).** In `kaggle/2_train.ipynb`, attach the output of notebook 3 and run, in order:
+
+| Stage | What it is | GPU time (estimate) | Go on only if |
+|---|---|---|---|
+| `V2-S1` | 25M tokens, nothing saved | 20-30 min | the first `train_loss` is near 10.4 and falls; `val_loss_en` and `val_loss_py` both fall |
+| `V2-PRE` | 5B tokens, about six sessions | about 57 h | |
+
+`V2-PRE` resumes exactly like `S3` (section 3). Every evaluation logs `val_loss_en` and `val_loss_py` next to
+`val_loss`, and the samples start with ten English prompts.
+
 ## 5. Get the model
 
 Download `/kaggle/working/export/<run id>/`. It holds `best.pt` (weights), `tokenizer.json`, `metrics.jsonl` and the

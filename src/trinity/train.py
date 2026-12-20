@@ -143,7 +143,7 @@ def train(cfg: TrainConfig) -> dict:
         if world > 1:
             dist.barrier()
     else:
-        folder = find_input("sft/train.bin" if cfg.sft else "tokens/train.bin").parent
+        folder = find_input("sft/train.bin" if cfg.sft else f"{cfg.data}/train.bin").parent
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         if manifest["vocab_size"] > cfg.model.vocab_size:
             raise ValueError("the tokenizer has more tokens than the model")
@@ -151,6 +151,12 @@ def train(cfg: TrainConfig) -> dict:
         folder / "train.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, rank, world, cfg.sft
     )
     val_data = TokenLoader(folder / "val.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, packed=cfg.sft)
+    # Version 2 also keeps English and Python validation apart, to follow each skill alone.
+    val_parts = {
+        name: TokenLoader(folder / f"val_{name}.bin", cfg.seq_len, cfg.micro_batch, cfg.seed)
+        for name in ("en", "py")
+        if (folder / f"val_{name}.bin").exists()
+    }
     if not cfg.odd_even:
         if is_main:  # the page cache is shared, so one reader is enough
             began = time.time()
@@ -220,14 +226,21 @@ def train(cfg: TrainConfig) -> dict:
         raw_model.eval()
         loss = evaluate.val_loss(raw_model, val_data, cfg.eval_batches)
         metrics = {"val_loss": loss, "val_perplexity": evaluate.perplexity(loss)}
+        for name, part in val_parts.items():
+            metrics[f"val_loss_{name}"] = evaluate.val_loss(raw_model, part, max(1, cfg.eval_batches // 2))
         if cfg.odd_even:
             unseen = odd_even.split_numbers()[1]
             metrics["odd_even_accuracy"] = odd_even.accuracy(raw_model, unseen)
         else:
-            write = sft.write_samples if cfg.sft else evaluate.write_samples
-            write(raw_model, tok, run_folder / "samples" / f"step_{step}.txt")
+            samples = run_folder / "samples" / f"step_{step}.txt"
+            if cfg.sft:
+                sft.write_samples(raw_model, tok, samples)
+            else:
+                evaluate.write_samples(raw_model, tok, samples, english="en" in val_parts)
             if with_code and benchmarks:
-                metrics |= evaluate.code_eval(raw_model, tok, benchmarks, val_data.tokens)
+                # Fill-in-the-middle tasks are cut from Python files, so use Python tokens.
+                python = val_parts["py"].tokens if "py" in val_parts else val_data.tokens
+                metrics |= evaluate.code_eval(raw_model, tok, benchmarks, python)
         raw_model.train()
         tracker.log(step, **metrics)
         if loss < best_val:
@@ -316,7 +329,8 @@ def train(cfg: TrainConfig) -> dict:
     if is_main:
         tracker.close()
         if cfg.save:
-            print("Files to download are in", runs.export_best(run_folder))
+            tokenizer = None if cfg.odd_even else folder / "tokenizer.json"
+            print("Files to download are in", runs.export_best(run_folder, tokenizer))
         if speeds:
             speed = float(np.median(speeds[len(speeds) // 4 :]))  # skip the slow start
             hours = total_tokens / speed / 3600

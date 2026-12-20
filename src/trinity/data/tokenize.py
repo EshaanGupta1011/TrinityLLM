@@ -27,8 +27,13 @@ def read_texts(path: Path) -> Iterator[str]:
             yield json.loads(line)["text"]
 
 
-def train_tokenizer(texts: Iterator[str], cfg: TokenizerConfig) -> Tokenizer:
-    """Byte-level BPE: start from 256 bytes and keep merging the most common pair."""
+def train_tokenizer(
+    texts: Iterator[str], cfg: TokenizerConfig, special_tokens: list[str] = SPECIAL_TOKENS
+) -> Tokenizer:
+    """Byte-level BPE: start from 256 bytes and keep merging the most common pair.
+
+    The special tokens get the first ids, in the order given, and are never split.
+    """
 
     def limited() -> Iterator[str]:
         used = 0
@@ -43,7 +48,7 @@ def train_tokenizer(texts: Iterator[str], cfg: TokenizerConfig) -> Tokenizer:
     tok.decoder = decoders.ByteLevel()
     trainer = trainers.BpeTrainer(
         vocab_size=cfg.vocab_size,
-        special_tokens=SPECIAL_TOKENS,
+        special_tokens=special_tokens,
         initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
         show_progress=False,
     )
