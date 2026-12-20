@@ -15,6 +15,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import asdict
 from datetime import timedelta
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -23,7 +24,7 @@ from torch.nn.parallel import DistributedDataParallel
 
 from trinity import evaluate, runs
 from trinity.config import STAGES, TrainConfig
-from trinity.data import odd_even
+from trinity.data import odd_even, sft
 from trinity.data.loader import TokenLoader, read_once
 from trinity.env import find_input, find_inputs
 from trinity.model import Transformer
@@ -51,6 +52,14 @@ def make_optimizer(model: torch.nn.Module, cfg: TrainConfig) -> torch.optim.Adam
     ]
     on_gpu = params[0].device.type == "cuda"
     return torch.optim.AdamW(groups, lr=cfg.lr, betas=(0.9, 0.95), fused=on_gpu)
+
+
+def start_weights(stage: str) -> Path:
+    """The newest best.pt of an earlier stage, from an attached notebook output."""
+    found = [p for p in find_inputs("best.pt") if p.parent.name.rsplit("-", 3)[0] == stage]
+    if not found:
+        raise FileNotFoundError(f"No best.pt of {stage} found. Attach that stage's output.")
+    return max(found, key=lambda p: p.stat().st_mtime)
 
 
 def compile_model(model: Transformer, backend: str = "inductor") -> torch.nn.Module:
@@ -134,14 +143,14 @@ def train(cfg: TrainConfig) -> dict:
         if world > 1:
             dist.barrier()
     else:
-        folder = find_input("tokens/train.bin").parent
+        folder = find_input("sft/train.bin" if cfg.sft else "tokens/train.bin").parent
         manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
         if manifest["vocab_size"] > cfg.model.vocab_size:
             raise ValueError("the tokenizer has more tokens than the model")
     train_data = TokenLoader(
-        folder / "train.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, rank, world
+        folder / "train.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, rank, world, cfg.sft
     )
-    val_data = TokenLoader(folder / "val.bin", cfg.seq_len, cfg.micro_batch, cfg.seed)
+    val_data = TokenLoader(folder / "val.bin", cfg.seq_len, cfg.micro_batch, cfg.seed, packed=cfg.sft)
     if not cfg.odd_even:
         if is_main:  # the page cache is shared, so one reader is enough
             began = time.time()
@@ -151,7 +160,8 @@ def train(cfg: TrainConfig) -> dict:
         if world > 1:
             dist.barrier()
     tokens_per_step = cfg.seq_len * cfg.micro_batch * cfg.grad_accum * world
-    total_steps = cfg.total_tokens // tokens_per_step
+    total_tokens = cfg.total_tokens or int(cfg.epochs * train_data.n_windows) * cfg.seq_len
+    total_steps = total_tokens // tokens_per_step
 
     # ---------------------------------------------------------------- model
     raw_model = Transformer(cfg.model).to(device)  # used for evaluation and saving
@@ -171,6 +181,15 @@ def train(cfg: TrainConfig) -> dict:
             scaler.load_state_dict(state["scaler"])
             step, best_val, run_id = state["step"], state["best_val"], state["run_id"]
         del state
+    elif cfg.init_from:
+        start = start_weights(cfg.init_from)
+        state = torch.load(start, map_location=device, weights_only=True)
+        if state["model_config"] != asdict(cfg.model):
+            raise ValueError(f"{start} has a different model shape")
+        raw_model.load_state_dict(state["model"])
+        if is_main:
+            print(f"Starting from {start} (step {state['step']}, val_loss {state['val_loss']:.3f})")
+        del state
     model = compile_model(raw_model) if on_gpu else raw_model
     if world > 1:
         model = DistributedDataParallel(model, device_ids=[rank] if on_gpu else None)
@@ -183,14 +202,14 @@ def train(cfg: TrainConfig) -> dict:
         run_folder = runs.start_run(cfg, run_id, manifest, world)
         tracker = Tracker(run_folder, cfg)
         print(f"{run_id}: {n_params / 1e6:.1f}M parameters, step {step} of {total_steps}")
-        print(f"{flops * cfg.total_tokens:.2g} FLOPs planned", flush=True)
+        print(f"{flops * total_tokens:.2g} FLOPs planned", flush=True)
         if not cfg.odd_even:
             from tokenizers import Tokenizer
 
             tok = Tokenizer.from_file(str(folder / "tokenizer.json"))
             if found := find_inputs("benchmarks.json"):
                 benchmarks = evaluate.load_benchmarks(found[0])
-        if step == 0:
+        if step == 0 and not cfg.sft:
             train_sample = np.asarray(train_data.tokens[:20_000_000])
             val_sample = np.asarray(val_data.tokens[:2_000_000])
             vocab = cfg.model.vocab_size
@@ -205,7 +224,8 @@ def train(cfg: TrainConfig) -> dict:
             unseen = odd_even.split_numbers()[1]
             metrics["odd_even_accuracy"] = odd_even.accuracy(raw_model, unseen)
         else:
-            evaluate.write_samples(raw_model, tok, run_folder / "samples" / f"step_{step}.txt")
+            write = sft.write_samples if cfg.sft else evaluate.write_samples
+            write(raw_model, tok, run_folder / "samples" / f"step_{step}.txt")
             if with_code and benchmarks:
                 metrics |= evaluate.code_eval(raw_model, tok, benchmarks, val_data.tokens)
         raw_model.train()
@@ -299,8 +319,8 @@ def train(cfg: TrainConfig) -> dict:
             print("Files to download are in", runs.export_best(run_folder))
         if speeds:
             speed = float(np.median(speeds[len(speeds) // 4 :]))  # skip the slow start
-            hours = cfg.total_tokens / speed / 3600
-            print(f"{speed:,.0f} tokens/sec: {cfg.total_tokens:,} tokens take {hours:.1f} hours")
+            hours = total_tokens / speed / 3600
+            print(f"{speed:,.0f} tokens/sec: {total_tokens:,} tokens take {hours:.1f} hours")
         print("Finished" if step == total_steps else f"Paused at step {step}. Run again to resume")
     if world > 1:
         dist.destroy_process_group()

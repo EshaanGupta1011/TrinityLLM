@@ -59,6 +59,7 @@ src/trinity/
     split.py        train/val split by repository
     tokenize.py     tokenizer and token files
     fim.py          fill-in-the-middle
+    sft.py          S4 request/answer pairs
     loader.py       batches
     odd_even.py     smoke test data
 tests/
@@ -68,3 +69,8 @@ tests/
 
 Python files from [Common Pile: Stack V2 Edu](https://huggingface.co/datasets/common-pile/stackv2_edu_filtered),
 openly licensed. `manifest.json`, written next to the token files, records the filters, counts, licences and a hash.
+
+S4 (answering requests) uses [bigcode/self-oss-instruct-sc2-exec-filter-50k](https://huggingface.co/datasets/bigcode/self-oss-instruct-sc2-exec-filter-50k),
+licensed ODC-By, by the BigCode project: about 50,000 requests with checked Python answers.
+
+To try a trained model on your PC: `$env:PYTHONPATH = "src"; .venv\Scripts\python -m trinity.try_model`.

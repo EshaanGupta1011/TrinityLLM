@@ -7,6 +7,7 @@ kaggle.json
 /data/
 /local/
 /runs/
+/results/
 *.bin
 *.pt
 *.jsonl.gz

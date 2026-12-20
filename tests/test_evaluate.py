@@ -1,4 +1,5 @@
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -107,3 +108,12 @@ def test_active_parameters(model):
     n = sum(p.numel() for p in model.parameters())
     one_expert = sum(p.numel() for p in model.blocks[0].mlp.experts[0].parameters())
     assert active_params(model.cfg, n) == n - 2 * 2 * one_expert
+
+
+def test_fim_counts_only_the_first_line(monkeypatch, tok):
+    # The model often keeps writing after the hidden line; only its first line is judged.
+    text = "    return 1\n    print('more')"
+    monkeypatch.setattr(evaluate, "generate", lambda *a: [tok.encode(text).ids])
+    tasks = [("def f():\n", "    return 1", "\n")]
+    model = SimpleNamespace(cfg=SimpleNamespace(max_seq_len=256))  # only its length is read
+    assert evaluate.fim_exact_match(model, tok, tasks) == 1.0

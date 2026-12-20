@@ -166,7 +166,13 @@ def fim_tasks(texts: list[str], count: int, seed: int = 0) -> list[tuple[str, st
 
 
 def fim_exact_match(model, tok, tasks: list[tuple[str, str, str]]) -> float:
-    """Share of hidden lines the model restores exactly, ignoring spaces at both ends."""
+    """Share of hidden lines the model restores exactly, ignoring spaces at both ends.
+
+    Only the first line the model writes counts, as in other single-line infilling tests.
+    In training the cuts are random, so the middle part is often many lines long and the
+    model rarely stops after one line. Scoring the whole output measured that habit: the
+    S3 model scored 0.5% that way, while its first line was often right.
+    """
     prefix, suffix, middle, end = (tok.token_to_id(t) for t in (PREFIX, SUFFIX, MIDDLE, END))
     prompts = [
         [prefix, *tok.encode(before).ids, suffix, *tok.encode(after).ids, middle]
@@ -175,7 +181,8 @@ def fim_exact_match(model, tok, tasks: list[tuple[str, str, str]]) -> float:
     # Long contexts would be cut at the front, which would remove the prefix marker.
     fits = [i for i, p in enumerate(prompts) if len(p) <= model.cfg.max_seq_len - 48]
     outputs = generate(model, [prompts[i] for i in fits], 48, end)
-    right = [tok.decode(o).strip() == tasks[i][1].strip() for i, o in zip(fits, outputs)]
+    first_lines = [tok.decode(o).split("\n", 1)[0] for o in outputs]
+    right = [line.strip() == tasks[i][1].strip() for i, line in zip(fits, first_lines)]
     return sum(right) / max(1, len(right))
 
 

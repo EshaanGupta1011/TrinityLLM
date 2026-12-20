@@ -125,6 +125,9 @@ class TrainConfig:
     checkpoint_every: int = 500
     max_minutes: float = 660  # stop and save cleanly before Kaggle's 12 hour limit
     odd_even: bool = False  # S0 uses its own small data
+    sft: bool = False  # S4: packed request/answer pairs from data/sft.py
+    epochs: float = 0  # with total_tokens=0: passes over the data instead of a token count
+    init_from: str = ""  # start from the best.pt of this stage instead of random weights
     save: bool = True
     seed: int = 1337
 
@@ -163,4 +166,8 @@ STAGES = {
     ),
     "BENCH": replace(_S3, stage="BENCH", max_minutes=20, eval_every=10**9, save=False),
     "S3": _S3,
+    # S4: teach the S3 model to answer requests. About 2 passes over ~50,000 examples.
+    "S4": TrainConfig("S4", ModelConfig(), 0, micro_batch=4, grad_accum=4, sft=True, epochs=2,
+                      init_from="S3", lr=1e-4, min_lr=1e-5, warmup_steps=30, eval_every=100,
+                      checkpoint_every=200),  # fmt: skip
 }

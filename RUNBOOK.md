@@ -34,6 +34,7 @@ output with **Add Input > Your Work > Notebooks**. Set the stage, and run the st
 | `S2-moe` | 30M model, 300M tokens | 20-45 min | `val_loss` is well below `bigram_loss` |
 | `S2-dense` | the same size without experts | 20-45 min | you have compared it with `S2-moe` |
 | `S3` | the real model, 2.5B tokens | 16-31 h | |
+| `S4` | teach S3 to answer requests | 30-60 min | samples answer the requests with code |
 
 The times assume 15-30% of the T4s' peak speed, plus time for evaluation. `BENCH` replaces that guess with a
 measurement. Write a JOURNAL.md entry for every stage.
@@ -49,7 +50,15 @@ set `n_experts=1, mlp_hidden=2048` for S3 in `config.py`.
 
 Attach only the most recent version each time. The GPU count, batch size and model must stay the same.
 
-## 4. Get the model
+## 4. Teach it to answer requests (S4)
+
+1. Attach the data notebook's output **and** the output of the version that finished `S3`.
+2. Set the stage to `S4`, then **Save Version > Save & Run All**. It first builds the request/answer data
+   (a few minutes, printed with three examples), then starts from S3's `best.pt`.
+3. The log should show `Starting from .../best.pt (step 19073, ...)`. If it says `No best.pt of S3 found`, the S3
+   output is not attached.
+
+## 5. Get the model
 
 Download `/kaggle/working/export/<run id>/`. It holds `best.pt` (weights), `tokenizer.json`, `metrics.jsonl` and the
 settings of every session.
